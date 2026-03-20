@@ -1,0 +1,10 @@
+{
+  "hosting": {
+    "public": "originfrontend-main",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ]
+  }
+}

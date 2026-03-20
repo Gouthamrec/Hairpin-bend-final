@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<title>Smart Traffic Monitoring</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+
+body{
+margin:0;
+padding:0;
+font-family:Arial;
+}
+
+#map{
+height:100vh;
+width:100%;
+}
+
+#coords{
+position:absolute;
+top:10px;
+left:10px;
+background:white;
+padding:10px;
+z-index:1000;
+border-radius:6px;
+box-shadow:0 0 5px rgba(0,0,0,0.3);
+}
+
+#vehicleInfo{
+position:absolute;
+top:10px;
+right:10px;
+background:white;
+padding:10px;
+z-index:1000;
+border-radius:6px;
+box-shadow:0 0 5px rgba(0,0,0,0.3);
+}
+
+#obstacleAlert{
+position:absolute;
+top:90px;
+right:10px;
+padding:10px;
+border-radius:6px;
+font-weight:bold;
+z-index:1000;
+background:#eee;
+}
+
+#videoPanel{
+position:absolute;
+left:10px;
+bottom:10px;
+width:360px;
+background:white;
+padding:10px;
+z-index:1000;
+border-radius:10px;
+box-shadow:0 0 10px rgba(0,0,0,0.25);
+}
+
+#videoPanel h3{
+margin:0 0 8px 0;
+font-size:16px;
+}
+
+#videoFeed{
+display:block;
+width:100%;
+height:auto;
+border-radius:8px;
+background:#111;
+}
+
+#videoStatus{
+margin-top:8px;
+font-size:13px;
+color:#555;
+}
+
+.safe{
+background:#dff7df;
+color:#0c5a0c;
+}
+
+.warning{
+background:#ffe9b8;
+color:#7a4a00;
+}
+
+.near{
+background:#ffd6d6;
+color:#8a0000;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div id="coords">
+Lat: -- <br>
+Lng: --
+</div>
+
+<div id="vehicleInfo">
+Heavy: 0<br>
+Cars: 0<br>
+Bikes: 0
+</div>
+
+<div id="obstacleAlert">Waiting for sensor...</div>
+
+<div id="videoPanel">
+<h3>Live AI Camera</h3>
+<img id="videoFeed" alt="Live AI camera feed">
+<div id="videoStatus">Connecting to backend video feed...</div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+// CAMERA LOCATION
+var camLat = 13.009280751078123;
+var camLng = 80.00390052795412;
+var urlParams = new URLSearchParams(window.location.search);
+var paramBackend = urlParams.get('backend');
+
+var backendBaseUrl = paramBackend
+    ? paramBackend.replace(/\/$/, '')
+    : (window.location.protocol === "file:" ? "http://127.0.0.1:5000" : window.location.origin);
+
+// MAP
+var map = L.map('map').setView([camLat,camLng],14);
+
+L.tileLayer(
+'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+{maxZoom:19}
+).addTo(map);
+
+
+// VEHICLE ICON
+var vehicleIcon = L.icon({
+iconUrl:'https://cdn-icons-png.flaticon.com/512/61/61168.png',
+iconSize:[30,30],
+iconAnchor:[15,30]
+});
+
+
+// USER MARKER
+var marker = L.marker([camLat,camLng],{icon:vehicleIcon}).addTo(map);
+
+var currentLocation=[camLat,camLng];
+
+
+// CAMERA ICON
+var cameraIcon = L.icon({
+iconUrl:'https://cdn-icons-png.flaticon.com/512/149/149852.png',
+iconSize:[40,40],
+iconAnchor:[20,40]
+});
+
+
+// CAMERA MARKER
+var camMarker = L.marker([camLat,camLng],{icon:cameraIcon}).addTo(map);
+
+camMarker.bindPopup(`
+<h3>Live AI Camera Feed</h3>
+<img src="${backendBaseUrl}/video_feed" width="320">
+`);
+
+document.getElementById("videoFeed").src = backendBaseUrl + "/video_feed";
+
+document.getElementById("videoFeed").addEventListener("load", function(){
+document.getElementById("videoStatus").innerHTML = "Live feed connected";
+});
+
+document.getElementById("videoFeed").addEventListener("error", function(){
+document.getElementById("videoStatus").innerHTML = "Waiting for AI frame upload...";
+});
+
+
+// LAYERS
+var trafficLayer = L.layerGroup().addTo(map);
+var obstacleLayer = L.layerGroup().addTo(map);
+
+
+// GPS TRACKING
+navigator.geolocation.watchPosition(
+
+function(pos){
+
+var lat=pos.coords.latitude;
+var lng=pos.coords.longitude;
+
+currentLocation=[lat,lng];
+
+marker.setLatLng(currentLocation);
+
+map.setView(currentLocation,17);
+
+document.getElementById("coords").innerHTML=
+"Lat: "+lat+"<br>Lng: "+lng;
+
+},
+
+function(e){
+console.log(e);
+},
+
+{
+enableHighAccuracy:true
+}
+
+);
+
+
+// GET BACKEND DATA
+function getTrafficData(){
+
+fetch(backendBaseUrl + "/traffic")
+
+.then(res=>res.json())
+
+.then(data=>{
+
+trafficLayer.clearLayers();
+obstacleLayer.clearLayers();
+
+var camera=data.camera;
+var ultrasonic=data.ultrasonic;
+
+
+// VEHICLE DATA
+if(camera){
+
+var lat=camera.lat;
+var lng=camera.lng;
+
+var heavy=camera.heavy||0;
+var car=camera.car||0;
+var bike=camera.bike||0;
+
+if(typeof lat === "number" && typeof lng === "number"){
+camMarker.setLatLng([lat,lng]);
+}
+
+document.getElementById("vehicleInfo").innerHTML=
+"Heavy: "+heavy+
+"<br>Cars: "+car+
+"<br>Bikes: "+bike;
+
+
+// HEAVY
+for(let i=0;i<heavy;i++){
+
+L.circleMarker([lat,lng],{
+
+radius:10,
+color:"red",
+fillColor:"red",
+fillOpacity:1
+
+}).addTo(trafficLayer);
+
+}
+
+// CARS
+for(let i=0;i<car;i++){
+
+L.circleMarker([lat,lng],{
+
+radius:8,
+color:"yellow",
+fillColor:"yellow",
+fillOpacity:1
+
+}).addTo(trafficLayer);
+
+}
+
+// BIKES
+for(let i=0;i<bike;i++){
+
+L.circleMarker([lat,lng],{
+
+radius:6,
+color:"green",
+fillColor:"green",
+fillOpacity:1
+
+}).addTo(trafficLayer);
+
+}
+
+}
+
+
+// OBSTACLE
+var alertBox=document.getElementById("obstacleAlert");
+
+if(!ultrasonic) return;
+
+var distance=ultrasonic.distance;
+
+if(ultrasonic.near){
+
+alertBox.className="near";
+alertBox.innerHTML="Obstacle VERY NEAR: "+distance+" cm";
+
+L.circle(currentLocation,{
+
+radius:12,
+color:"red",
+fillColor:"red",
+fillOpacity:0.5
+
+}).addTo(obstacleLayer);
+
+}
+
+else if(ultrasonic.warning){
+
+alertBox.className="warning";
+alertBox.innerHTML="Obstacle WARNING: "+distance+" cm";
+
+L.circle(currentLocation,{
+
+radius:10,
+color:"orange",
+fillColor:"orange",
+fillOpacity:0.4
+
+}).addTo(obstacleLayer);
+
+}
+
+else{
+
+alertBox.className="safe";
+alertBox.innerHTML="Path clear: "+distance+" cm";
+
+}
+
+})
+
+.catch(()=>{
+
+document.getElementById("obstacleAlert").innerHTML="Backend offline";
+
+});
+
+}
+
+
+// UPDATE EVERY SECOND
+setInterval(getTrafficData,1000);
+
+getTrafficData();
+
+</script>
+
+</body>
+</html>
